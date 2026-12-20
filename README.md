@@ -159,6 +159,7 @@ JSON and CSV go to stdout, so redirect them to a **new** file, not the source re
 | `--sensitivity` | `0.5` | 0 finds only the obvious damage, 1 is aggressive. 0.5 is the trained operating point. |
 | `--max-width-ms` | `20` | Longest span to interpolate. Anything wider is reported as `unrepaired` and left alone. |
 | `--device` | `auto` | `cuda`, `cpu`, or `auto`. Asking for `cuda` without a GPU warns and uses the CPU. |
+| `--stereo-link` / `--no-stereo-link` | on | For stereo files, reconstruct one-wall clicks from the clean companion channel. |
 | `--dry-run` | off | Write only the report. Survey a stack of transfers without spending the disk. |
 | `--weights` | bundled | Point at your own trained detector. |
 | `--skip-existing` | off | `batch` only. Leave complete output sets alone; with `--dry-run`, a report is enough. |
@@ -191,9 +192,11 @@ drop it to 0.3 and compare the difference files. If dense crackle is surviving, 
 }
 ```
 
-`repair` is `lsar` for the normal case, `cubic` for a click too close to the start or end of
-the file to fit a model around, and `unrepaired` for a span wider than `--max-width-ms`, which
-is reported but left in the audio. `residual_rms` is the level of what was removed at that
+`repair` is `lsar` for single-channel AR repair, `stereo_lsar` when a stereo one-wall click
+was reconstructed using cross-channel linear prediction from the clean companion channel plus
+residual LSAR, `cubic` for a click too close to the start or end of the file to fit a model
+around, and `unrepaired` for a span wider than `--max-width-ms`, which is reported but left in
+the audio. `residual_rms` is the level of what was removed at that
 click, so you can sort the report and go straight to the loudest thing the tool touched.
 `samples_repaired` counts every repaired sample across all channels, and
 `pct_of_duration` is that count against the file's length in frames, so on a stereo side a
@@ -298,6 +301,13 @@ to the 256 samples either side and the missing samples are chosen to minimise th
 prediction error over every window touching the gap. Every span in a channel is assembled into
 one batched tensor and solved together, so a side with forty thousand clicks costs one solve
 per size bucket rather than forty thousand solves.
+
+On stereo files (unless `--no-stereo-link` is passed), clicks that hit only one groove wall
+while the companion channel is clean across the span and locally in-phase correlated are
+reconstructed with a short symmetric cross-channel Wiener FIR filter plus batched LSAR on the
+remaining Side/innovation residual. Simultaneous dual-wall clicks, anti-phase passages and
+uncorrelated stereo fall back automatically to single-channel LSAR. Mono files take the
+single-channel path unchanged.
 
 Files are streamed as overlapping blocks with a second of context on each side, so a two-hour
 192 kHz transfer costs the same memory as a three-minute one. The boundary between what one

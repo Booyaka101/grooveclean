@@ -10,6 +10,8 @@ from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
 
+REPAIR_METHODS = ("lsar", "cubic", "unrepaired", "stereo_lsar")
+
 
 def is_finite_number(value: object) -> bool:
     """JSON numbers may be huge integers as well as NaN/Infinity extensions."""
@@ -40,7 +42,7 @@ def check_click(entry: dict, position: int, *, channels: int, frames: int) -> No
         value = entry[key]
         if not is_finite_number(value) or not 0 <= value <= upper:
             raise ValueError(f"click {position} has an invalid {key}")
-    if entry["repair"] not in ("lsar", "cubic", "unrepaired"):
+    if entry["repair"] not in REPAIR_METHODS:
         raise ValueError(f"click {position} has an unknown repair method")
 
 
@@ -52,7 +54,7 @@ class Click:
     width_samples: int
     confidence: float
     residual_rms: float
-    repair: str  # "lsar" | "cubic" | "unrepaired"
+    repair: str  # "lsar" | "cubic" | "unrepaired" | "stereo_lsar"
 
 
 def totals(clicks: list[dict], frames: int) -> dict:

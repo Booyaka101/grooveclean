@@ -26,7 +26,7 @@ import torch
 
 from . import __version__, detect, io, report, review, timeline
 from .io import sidecars
-from .repair import CONTEXT, METHOD_NAMES, UNREPAIRED, repair
+from .repair import CONTEXT, METHOD_NAMES, STEREO_HALF_WIDTH, UNREPAIRED, repair
 
 # A CUDA allocation failure is a RuntimeError, not a MemoryError, and reads the same to a user.
 OUT_OF_MEMORY = (MemoryError, torch.cuda.OutOfMemoryError)
@@ -44,29 +44,44 @@ def _process_block(
     lo: float,
     gate: float,
     max_width: int,
+    *,
+    stereo_link: bool = True,
 ) -> tuple[np.ndarray, list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]]:
     signal = np.ascontiguousarray(block.data.T) / info.scale
     prob = detector.probabilities(torch.from_numpy(signal), info.samplerate).cpu().numpy()
     offset = block.core_start - block.pre
 
+    detected = [
+        detect.click_spans(prob[ch], signal[ch], info.samplerate, hi, lo, gate)
+        for ch in range(info.channels)
+    ]
+
     y = block.data.copy()
     found = []
     for ch in range(info.channels):
-        starts, ends, conf = detect.click_spans(
-            prob[ch], signal[ch], info.samplerate, hi, lo, gate
-        )
+        starts, ends, conf = detected[ch]
         methods = np.full(starts.size, UNREPAIRED, dtype=np.int8)
         if starts.size:
             fits = (ends - starts) <= max_width
             # The brief's edge rule is about the file, not the block: only a click in the
             # real first or last CONTEXT samples lacks the audio an AR fit needs.
             at_edge = (starts + offset < CONTEXT) | (ends + offset > info.frames - CONTEXT)
+            stereo_kwargs: dict[str, np.ndarray] = {}
+            if stereo_link and info.channels == 2:
+                other = 1 - ch
+                other_starts, other_ends, _ = detected[other]
+                stereo_kwargs = {
+                    "reference": block.data[:, other],
+                    "reference_starts": other_starts,
+                    "reference_ends": other_ends,
+                }
             column, done = repair(
                 block.data[:, ch],
                 starts[fits],
                 ends[fits],
                 device=detector.device,
                 force_cubic=at_edge[fits],
+                **stereo_kwargs,
             )
             y[:, ch] = column
             methods[fits] = done
@@ -94,6 +109,7 @@ def clean_file(
     detector: detect.Detector,
     sensitivity: float = 0.5,
     max_width_ms: float = DEFAULT_MAX_WIDTH_MS,
+    stereo_link: bool = True,
     progress: Callable[[int, int], None] | None = None,
     report_only: bool = False,
 ) -> dict:
@@ -112,7 +128,9 @@ def clean_file(
     hi, lo, gate = detect.thresholds(sensitivity, detector.calibration.hi, detector.calibration.lo)
     max_width = max(1, int(round(max_width_ms * 1e-3 * info.samplerate)))
     core = max(1, int(CORE_SECONDS * info.samplerate))
-    overlap = max(CONTEXT + max_width + 1, int(OVERLAP_SECONDS * info.samplerate))
+    overlap = max(
+        CONTEXT + STEREO_HALF_WIDTH + max_width + 1, int(OVERLAP_SECONDS * info.samplerate)
+    )
 
     clicks: list[report.Click] = []
     emitted = 0
@@ -122,7 +140,9 @@ def clean_file(
             out_fh = None if report_only else stack.enter_context(io.Writer(dst, info))
             rem_fh = None if report_only else stack.enter_context(io.Writer(removed_path, info))
             for block in io.read_blocks(info, core, overlap):
-                y, found = _process_block(block, info, detector, hi, lo, gate, max_width)
+                y, found = _process_block(
+                    block, info, detector, hi, lo, gate, max_width, stereo_link=stereo_link
+                )
                 block_end = block.core_start - block.pre + block.data.shape[0]
                 edge = block.core_start + block.core_len
                 stop = _boundary(edge, found, min(info.frames, block_end))
@@ -277,6 +297,12 @@ def main() -> None:
 )
 @click.option("--weights", type=click.Path(path_type=Path), help="Override the bundled detector.")
 @click.option(
+    "--stereo-link/--no-stereo-link",
+    default=True,
+    show_default=True,
+    help="For stereo files, reconstruct one-wall clicks from the clean companion channel.",
+)
+@click.option(
     "--dry-run",
     is_flag=True,
     help="Write only the report. No audio is written, and the run costs no disk.",
@@ -288,6 +314,7 @@ def clean(
     max_width_ms: float,
     device: str,
     weights: Path | None,
+    stereo_link: bool,
     dry_run: bool,
 ) -> None:
     """Declick one file into OUTPUT, OUTPUT.removed.<ext> and OUTPUT.report.json."""
@@ -305,6 +332,7 @@ def clean(
             detector=detector,
             sensitivity=sensitivity,
             max_width_ms=max_width_ms,
+            stereo_link=stereo_link,
             progress=_progress(started),
             report_only=dry_run,
         )
@@ -386,6 +414,12 @@ def _batch_complete(source: Path, target: Path, *, report_only: bool) -> bool:
 )
 @click.option("--weights", type=click.Path(path_type=Path), help="Override the bundled detector.")
 @click.option(
+    "--stereo-link/--no-stereo-link",
+    default=True,
+    show_default=True,
+    help="For stereo files, reconstruct one-wall clicks from the clean companion channel.",
+)
+@click.option(
     "--dry-run",
     is_flag=True,
     help="Write only the report. No audio is written, and the run costs no disk.",
@@ -410,6 +444,7 @@ def batch(
     max_width_ms: float,
     device: str,
     weights: Path | None,
+    stereo_link: bool,
     dry_run: bool,
     skip_existing: bool,
     extension: str,
@@ -462,6 +497,7 @@ def batch(
                 detector=detector,
                 sensitivity=sensitivity,
                 max_width_ms=max_width_ms,
+                stereo_link=stereo_link,
                 report_only=dry_run,
             )
         except (io.AudioError, detect.DetectorError, OSError, *OUT_OF_MEMORY) as exc:

@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.5.0 - 2026-12-20
+
+- Add stereo-linked cross-channel linear prediction (`stereo_lsar`) for one-wall vinyl and
+  78rpm clicks. When a click hits one channel while the companion channel is clean across the
+  span and locally in-phase correlated, a 9-tap symmetric cross-channel Wiener FIR filter
+  reconstructs the correlated component and batched LSAR interpolates only the remaining
+  Side/innovation residual.
+- Fall back automatically to single-channel LSAR when both channels click simultaneously or
+  within the filter margin, when local cross-channel correlation is low or anti-phase, or
+  when the companion channel is silent or too weak. Keep mono files on the single-channel
+  path unchanged.
+- Add `--stereo-link` / `--no-stereo-link` (default on) to `clean`, `batch` and
+  `clean_file()`, and accept `"stereo_lsar"` in report validation, `audit`, `revert` and
+  `timeline`.
+- Preserve the exact lossless difference-file invariant (`cleaned + removed == input`).
+
 ## 1.4.1 - 2026-11-10
 
 - Check the full batch output set before processing. Refuse duplicate stems, collisions
