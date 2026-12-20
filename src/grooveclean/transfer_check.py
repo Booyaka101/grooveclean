@@ -182,10 +182,7 @@ def report(x, rate, block, title, hop=None, bands=None):
         L, R = m["levels"]["L"], m["levels"]["R"]
         M, S = m["levels"]["M"], m["levels"]["S"]
         r = max(-1.0, min(1.0, float(m["r"])))
-        if M > 0 and (L + R) > 0:
-            d = f"{10*np.log10(M / ((L + R) / 4.0)):+7.2f}"
-        else:
-            d = "   -inf"
+        d = f"{10 * np.log10(M / ((L + R) / 4.0)):+7.2f}" if M > 0 and (L + R) > 0 else "   -inf"
         tilt = f"{10*np.log10(R/L):+7.2f}" if L > 0 else "   -inf"
         print(f"{b[0]:>6}-{b[1]:<6} {db(L)} {db(R)} {db(M)} {db(S)} "
               f"{r:>+8.4f} {d} {tilt}")

@@ -9,7 +9,7 @@ description = "Offline declicker for vinyl and 78rpm transfers, with a differenc
 readme = "README.md"
 requires-python = ">=3.11"
 license = { file = "LICENSE" }
-authors = [{ name = "Chris Bosch", email = "cbosch101@gmail.com" }]
+authors = [{ name = "Christo Bosch", email = "cbosch101@gmail.com" }]
 keywords = [
     "audio",
     "restoration",
