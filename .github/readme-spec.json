@@ -1,0 +1,87 @@
+{
+  "title": "grooveclean",
+  "repo_slug": "grooveclean",
+  "category": "AUDIO RESTORATION",
+  "meta_right": "v1.5.0 · PYTHON / PYTORCH · MIT",
+  "tagline": "Offline declicker for vinyl and 78rpm transfers. CNN detection, stereo LSAR, and an exact difference file.",
+  "schematic": "audio",
+  "status": "ok",
+  "metrics": [
+    ["INVARIANT", "OUT + REM == IN"],
+    ["25M 96KHZ CUDA", "44s (RTX 4090)"],
+    ["LEGACY EVAL F1", "0.993 (P 0.9995)"],
+    ["INSTALL", "pipx install"]
+  ],
+  "buttons": [
+    {"label": "QUICK START", "primary": true},
+    {"label": "RELEASE v1.5.0"},
+    {"label": "HEAR THE DEMO"}
+  ],
+  "pipeline": [
+    {
+      "title": "Decode & Frame",
+      "lines": ["lossless PCM / FLAC", "overlap-add blocks"]
+    },
+    {
+      "title": "CNN Detector",
+      "lines": ["44.1 kHz dilated 1-D", "impulse + clip gate"]
+    },
+    {
+      "title": "Stereo LSAR",
+      "lines": ["9-tap Wiener FIR +", "order-64 AR solve"],
+      "accent": true
+    },
+    {
+      "title": "Exact Diff",
+      "lines": ["OUT + REMOVED == IN", "JSON click report"]
+    },
+    {
+      "title": "Audit & Revert",
+      "lines": ["A/B excerpt pairs", "timeline & undo"]
+    }
+  ],
+  "telemetry_chart": {
+    "subtitle": "LEGACY EVAL / SUPPORT GATE / v1.3-v1.5",
+    "rows": [
+      {
+        "label": "Event F1 (legacy eval)",
+        "pct": 0.993,
+        "value": "0.993 (gate >= 0.95)",
+        "tone": "forest"
+      },
+      {
+        "label": "Precision (legacy eval)",
+        "pct": 0.9995,
+        "value": "0.9995 (0 FP / 200s)",
+        "tone": "forest"
+      },
+      {
+        "label": "Recall (legacy eval)",
+        "pct": 0.9865,
+        "value": "0.9865 (support gate)",
+        "tone": "accent"
+      },
+      {
+        "label": "Clean screen (0 events)",
+        "pct": 0.475,
+        "value": "19 / 40 recordings",
+        "tone": "neutral"
+      }
+    ]
+  },
+  "demo": {
+    "title": "grooveclean · bash",
+    "lines": [
+      {"kind": "cmd", "text": "grooveclean clean sideA.wav -o sideA.clean.wav"},
+      {"kind": "out", "text": "sideA.wav  25:00  96000 Hz  2ch"},
+      {"kind": "accent", "text": "detected 67,647 clicks (1.70% of duration)"},
+      {"kind": "ok", "text": "repaired in 44s on cuda"},
+      {"kind": "dim", "text": "writes sideA.clean.wav, sideA.clean.removed.wav, sideA.clean.report.json"},
+      {"kind": "cmd", "text": "grooveclean revert sideA.clean.wav -o sideA.fixed.wav --clicks 511,512"}
+    ]
+  },
+  "telemetry": {
+    "github_release": true,
+    "pypi": "grooveclean"
+  }
+}
