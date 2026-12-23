@@ -50,6 +50,7 @@ Homepage = "https://github.com/Booyaka101/grooveclean"
 Repository = "https://github.com/Booyaka101/grooveclean"
 Issues = "https://github.com/Booyaka101/grooveclean/issues"
 Changelog = "https://github.com/Booyaka101/grooveclean/blob/main/CHANGELOG.md"
+Sponsor = "https://github.com/sponsors/Booyaka101"
 
 [project.scripts]
 grooveclean = "grooveclean.cli:main"
