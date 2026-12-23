@@ -397,6 +397,10 @@ MIT. See [LICENSE](LICENSE).
 
 </details>
 
+## Support
+
+If grooveclean helps with your transfers, you can support development via [GitHub Sponsors](https://github.com/sponsors/Booyaka101).
+
 <p align="center">
-  <sub>MIT License &middot; Copyright (c) Christo Bosch &middot; <a href="CHANGELOG.md">Changelog</a> &middot; <a href="CREDITS.md">Credits</a> &middot; <a href="https://pypi.org/project/grooveclean/">PyPI</a></sub>
+  <sub>MIT License &middot; Copyright (c) Christo Bosch &middot; <a href="CHANGELOG.md">Changelog</a> &middot; <a href="CREDITS.md">Credits</a> &middot; <a href="https://pypi.org/project/grooveclean/">PyPI</a> &middot; <a href="https://github.com/sponsors/Booyaka101">Sponsor</a></sub>
 </p>
