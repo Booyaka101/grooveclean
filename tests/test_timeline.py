@@ -152,7 +152,7 @@ def test_cli_formats_sorting_and_no_audio_access(tmp_path, monkeypatch):
         pytest.fail("timeline must not access audio or detector weights")
 
     monkeypatch.setattr(cli.io, "probe", forbidden)
-    monkeypatch.setattr(cli.detect, "Detector", forbidden)
+    monkeypatch.setattr(cli, "_detector", forbidden)
     runner = CliRunner()
     common = ["timeline", str(source), "--bucket-seconds", "1"]
     result = runner.invoke(

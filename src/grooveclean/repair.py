@@ -242,7 +242,7 @@ def _solve_lsar_block(
         block, 1, context + width[:, None] + torch.arange(context, device=device)[None, :]
     )
     r = _autocorr(before, order) + _autocorr(after, order)
-    r[:, 0] = r[:, 0] * LAG_WINDOW + RIDGE
+    r[:, 0] = r[:, 0] * LAG_WINDOW + torch.clamp(r[:, 0] * RIDGE, min=1e-12)
     coeffs = torch.cat([torch.ones_like(r[:, :1]), -_levinson(r)], dim=1)
 
     # Flipped kernel because this is the forward filter e[n] = sum_m b_m z[n-m]; the
@@ -282,7 +282,7 @@ def _lsar_batched(
     starts, ends = starts[by_width], ends[by_width]
     widths = (ends - starts).astype(np.int64)
     budget = _GPU_SOLVE_ELEMS if device.type == "cuda" else _CPU_SOLVE_ELEMS
-    signal = torch.from_numpy(source).to(device, torch.float32)
+    signal = torch.from_numpy(source).to(device, torch.float64)
 
     for lo, hi in _buckets(widths, budget):
         sel = slice(lo, hi)
@@ -290,7 +290,7 @@ def _lsar_batched(
         heads = torch.from_numpy(starts[sel]).to(device)
         block = _gather(signal, heads, gmax + 2 * context, context)
         width = torch.from_numpy(widths[sel]).to(device)
-        fill = _solve_lsar_block(block, width, gmax, order, context).float().cpu().numpy()
+        fill = _solve_lsar_block(block, width, gmax, order, context).cpu().numpy()
         for i, span in enumerate(range(lo, hi)):
             out[starts[span] : ends[span]] = fill[i, : widths[span]]
 
@@ -404,7 +404,7 @@ def _stereo_lsar_batched(
         keep_local = sub[ok]
         w_ok = weights[ok]
         x_cross = mx[ok] + _grouped(bz_centered[ok], w_ok)
-        res_block = (bx[ok] - x_cross).float()
+        res_block = bx[ok] - x_cross
         res_fill = _solve_lsar_block(res_block, w_sub[ok], gmax, order, context)
         fill = (x_cross[:, context : context + gmax] + res_fill).cpu().numpy()
 

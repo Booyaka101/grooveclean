@@ -75,11 +75,18 @@ def probe(path: str | Path) -> Info:
     elif info.subtype in FLOAT_SUBTYPES:
         step, scale = 0.0, 1.0
     else:
+        if info.subtype.startswith("ALAC_") or info.subtype == "PCM_20":
+            raise AudioError(
+                f"{path}: {info.format}/{info.subtype} is a lossless codec grooveclean does not "
+                "support directly. grooveclean reads uncompressed PCM and FLAC only (WAV, FLAC, "
+                "AIFF, W64, CAF, RF64, at 8, 16, 24 or 32-bit integer or float). Convert it to "
+                "WAV or FLAC first."
+            )
         raise LossyInputError(
             f"{path}: {info.format}/{info.subtype} is lossy audio. grooveclean reads "
-            "uncompressed PCM and FLAC only (WAV, FLAC, AIFF, W64, CAF, RF64, at 16, 24 or "
-            "32-bit or float). A lossy codec smears each click across the frame it sits in, "
-            "so a declicker cannot tell the click from the codec's own ringing."
+            "uncompressed PCM and FLAC only (WAV, FLAC, AIFF, W64, CAF, RF64, at 8, 16, 24 or "
+            "32-bit integer or float). A lossy codec smears each click across the frame it sits "
+            "in, so a declicker cannot tell the click from the codec's own ringing."
         )
     if info.frames == 0:
         raise AudioError(f"{path}: file contains no audio frames")
@@ -308,10 +315,11 @@ def sidecars(dst: Path) -> tuple[Path, Path]:
     return sidecar(dst, ".removed"), sidecar(dst, ".report", ".json")
 
 
-def audio_files(directory: str | Path) -> list[Path]:
+def audio_files(directory: str | Path, *, recursive: bool = False) -> list[Path]:
     directory = Path(directory)
     if not directory.is_dir():
         raise AudioError(f"{directory}: no such directory")
+    entries = directory.rglob("*") if recursive else directory.iterdir()
     return sorted(
-        p for p in directory.iterdir() if p.is_file() and p.suffix.lower() in AUDIO_SUFFIXES
+        p for p in entries if p.is_file() and p.suffix.lower() in AUDIO_SUFFIXES
     )
