@@ -324,6 +324,23 @@ def test_cli_no_metadata_flag_on_clean_batch_and_revert(tmp_path):
     assert res.exit_code == 0, res.output
     assert not any(bt == metadata.FLAC_PICTURE for bt, _, _ in _read_flac_blocks(rev_bare)[0])
 
+    batch_out = tmp_path / "batch_bare"
+    batch_in = tmp_path / "batch_in"
+    batch_in.mkdir()
+    (batch_in / "src.flac").write_bytes(source.read_bytes())
+    res = runner.invoke(
+        cli.main,
+        [
+            "batch", str(batch_in), "-o", str(batch_out), "--format", "flac",
+            "--no-metadata", "--device", "cpu",
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert not any(
+        bt == metadata.FLAC_PICTURE
+        for bt, _, _ in _read_flac_blocks(batch_out / "src.flac")[0]
+    )
+
 
 def test_truncated_metadata_raises_without_corrupting_destination(tmp_path):
     bad = tmp_path / "bad.flac"
