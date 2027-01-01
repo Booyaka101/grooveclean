@@ -5,10 +5,11 @@ from __future__ import annotations
 import json
 import math
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 REPAIR_METHODS = ("lsar", "cubic", "unrepaired", "stereo_lsar")
 
@@ -74,6 +75,7 @@ def build(
     channels: int,
     frames: int,
     clicks: Iterable[Click],
+    settings: dict | None = None,
 ) -> dict:
     emitted = [
         {
@@ -87,7 +89,7 @@ def build(
         }
         for c in sorted(clicks, key=lambda c: (c.start_sample, c.channel))
     ]
-    return {
+    built = {
         "input": input_path,
         "sample_rate": sample_rate,
         "channels": channels,
@@ -95,20 +97,35 @@ def build(
         "clicks": emitted,
         "totals": totals(emitted, frames),
     }
+    if settings is not None:
+        built["settings"] = dict(settings)
+    return built
 
 
-def write(report: dict, path: str | Path) -> None:
+def atomic_write(
+    path: str | Path,
+    write_fn: Callable[[Any], None],
+    *,
+    mode: str = "w",
+    encoding: str | None = "utf-8",
+) -> None:
+    """Write via a sibling temp file and replace only after all handles close."""
     path = Path(path)
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent,
+            mode=mode, encoding=encoding, dir=path.parent,
             prefix=f".{path.name}.", suffix=".tmp", delete=False,
         ) as handle:
             temporary = Path(handle.name)
-            handle.write(json.dumps(report, indent=2))
+            write_fn(handle)
         temporary.replace(path)
     finally:
         if temporary is not None:
             with suppress(OSError):
                 temporary.unlink(missing_ok=True)
+
+
+def write(report: dict, path: str | Path) -> None:
+    payload = json.dumps(report, indent=2, allow_nan=False)
+    atomic_write(path, lambda handle: handle.write(payload), mode="w", encoding="utf-8")

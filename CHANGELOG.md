@@ -1,5 +1,35 @@
 # Changelog
 
+## 1.6.0 - 2027-01-01
+
+- Preserve archival container metadata losslessly on `clean`, `batch`, and `revert` with
+  zero new dependencies (opt out with `--no-metadata`). Copies FLAC `VORBIS_COMMENT`,
+  `PICTURE` (multiple preserved in order), `CUESHEET`, and `APPLICATION` blocks while keeping
+  `STREAMINFO`, `SEEKTABLE`, `PADDING`, and audio frames intact; copies WAV/RF64 `LIST`
+  (`INFO`/`adtl`), `bext` (placed before `data`), `cue `, `smpl`, `id3 `, and `ID3 ` chunks
+  with odd-length padding and RF64 `ds64` size updates; copies AIFF/AIFC `NAME`, `AUTH`,
+  `(c) `, `ANNO`, `MARK`, and `ID3 ` chunks. Audio bodies stream in 1 MiB buffers and the
+  lossless `cleaned + removed == original` invariant stays bit-exact.
+- Upgrade `_lsar_batched` and `_stereo_lsar_batched` residual solves to `torch.float64`
+  (removing 23-bit float32 mantissa truncation on 24/32-bit PCM) and replace fixed `RIDGE`
+  with scale-relative `max(r[:, 0] * RIDGE, 1e-12)`.
+- Make `detect.clipped()` sample-rate-aware (scaling `min_run` and `dilate` from ms, matching
+  3/2 samples at 44.1 kHz, 7/4 at 96 kHz, and 13/9 at 192 kHz), require flat-topped runs
+  within `1e-9 * peak`, and use a 99.9th-percentile reference floored at `0.5 * peak` so
+  isolated pops do not mask lower-level clipping.
+- Add `-r` / `--recursive` to `grooveclean batch`, preserving relative album subdirectories
+  under the output folder with full collision preflight and excluding default `cleaned/` on
+  recursive reruns.
+- Record run `settings` (`sensitivity`, `max_width_ms`, `stereo_link`, `weights`,
+  `preserve_metadata`) in `.report.json` and check them in `batch --skip-existing` so changed
+  flags trigger a rebuild.
+- Defer `torch`, `detect`, and `repair` imports until inference runs so `--help`, `--version`,
+  `timeline`, `audit`, and `revert` start without importing PyTorch.
+- Pass `allow_nan=False` in `report.write`, share `report.atomic_write` with metadata
+  rewrites, reject overlapping repaired spans on the same channel in `review.revert`, and
+  distinguish unsupported lossless codecs (such as `CAF/ALAC_*`) from lossy formats in
+  `io.probe` while listing 8-bit PCM.
+
 ## 1.5.0 - 2026-12-20
 
 - Add stereo-linked cross-channel linear prediction (`stereo_lsar`) for one-wall vinyl and

@@ -28,7 +28,7 @@ def autocorrelation(x: np.ndarray, order: int) -> np.ndarray:
 def predictor(before: np.ndarray, after: np.ndarray, order: int) -> np.ndarray:
     """Yule-Walker solved directly, rather than by the Levinson recursion repair.py uses."""
     r = autocorrelation(before, order) + autocorrelation(after, order)
-    r[0] = r[0] * repair.LAG_WINDOW + repair.RIDGE
+    r[0] = r[0] * repair.LAG_WINDOW + max(r[0] * repair.RIDGE, 1e-12)
     lag = np.abs(np.subtract.outer(np.arange(order), np.arange(order)))
     return np.linalg.solve(r[lag], r[1 : order + 1])
 

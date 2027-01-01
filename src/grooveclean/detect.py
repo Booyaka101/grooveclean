@@ -106,16 +106,54 @@ def impulsiveness(x: torch.Tensor, rate: int) -> torch.Tensor:
     return d / scale.clamp_min(floor)
 
 
-def clipped(x: np.ndarray, min_run: int = 3, dilate: int = 2) -> np.ndarray:
-    """Flat-topped runs at the signal's own peak. A square edge is impulsive but is not a click."""
+CLIP_MIN_RUN_MS = 3.0 / ANALYSIS_RATE * 1000.0  # ~0.068 ms (3 samples at 44.1 kHz)
+CLIP_DILATE_MS = 2.0 / ANALYSIS_RATE * 1000.0   # ~0.045 ms (2 samples at 44.1 kHz)
+CLIP_CEILING_FRAC = 0.98
+CLIP_FLAT_TOL = 1e-9
+
+
+def clipped(
+    x: np.ndarray,
+    rate: int = ANALYSIS_RATE,
+    min_run: int | None = None,
+    dilate: int | None = None,
+    *,
+    ceiling: float | None = None,
+) -> np.ndarray:
+    """Flat-topped runs near the signal's peak or ceiling.
+
+    A square edge is impulsive but is not a click. ``min_run`` and ``dilate`` scale from
+    milliseconds at ``rate`` (matching 3 and 2 samples at 44.1 kHz) so high-rate transfers
+    guard the same plateau duration, and the 99.9th-percentile reference prevents an isolated
+    pop from masking lower-level clipping.
+    """
     n = x.shape[-1]
-    peak = float(np.max(np.abs(x))) if n else 0.0
-    if peak <= 0.0 or n < min_run:
+    if min_run is None:
+        min_run = max(3, int(round(CLIP_MIN_RUN_MS * 1e-3 * rate)))
+    if dilate is None:
+        dilate = max(2, int(round(CLIP_DILATE_MS * 1e-3 * rate)))
+    if n < min_run:
         return np.zeros(n, dtype=bool)
-    at_peak = np.abs(x) >= peak * (1.0 - 1e-9)
-    run = at_peak[: n - min_run + 1].copy()
+    abs_x = np.abs(x)
+    peak = float(np.max(abs_x))
+    if peak <= 0.0:
+        return np.zeros(n, dtype=bool)
+    if ceiling is not None and ceiling > 0.0:
+        ref = min(peak, float(ceiling))
+    elif n >= 1000:
+        k = max(0, min(n - 1, int(round(0.999 * (n - 1)))))
+        pct = float(np.partition(abs_x, k)[k])
+        ref = max(pct, 0.5 * peak)
+    else:
+        ref = peak
+    at_level = abs_x >= ref * CLIP_CEILING_FRAC
+    flat_step = np.abs(np.diff(x)) <= peak * CLIP_FLAT_TOL
+    run = at_level[: n - min_run + 1].copy()
     for k in range(1, min_run):
-        run &= at_peak[k : n - min_run + 1 + k]
+        run &= at_level[k : n - min_run + 1 + k]
+        run &= flat_step[k - 1 : n - min_run + k]
+    if not run.any():
+        return np.zeros(n, dtype=bool)
     mask = np.zeros(n, dtype=bool)
     for k in range(min_run):
         mask[k : n - min_run + 1 + k] |= run
@@ -263,7 +301,7 @@ def activity(x: np.ndarray, rate: int, gate: float) -> Activity:
     Scaling by the gate keeps this check monotonic with the sensitivity control.
     """
     impulsive = impulsiveness(torch.from_numpy(x.astype(np.float32)), rate).numpy()
-    allowed = ~clipped(x)
+    allowed = ~clipped(x, rate)
     excess = np.where(allowed, np.maximum(impulsive.astype(np.float64) / gate - 1.0, 0.0), 0.0)
     support = np.concatenate(([0.0], np.cumsum(excess**2, dtype=np.float64)))
     support *= ANALYSIS_RATE / rate

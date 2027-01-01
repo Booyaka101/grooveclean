@@ -18,22 +18,71 @@ import time
 from collections.abc import Callable
 from contextlib import ExitStack
 from pathlib import Path
-from typing import NoReturn
+from typing import TYPE_CHECKING, NoReturn
 
 import click
 import numpy as np
-import torch
 
-from . import __version__, detect, io, report, review, timeline
+from . import __version__, io, metadata, report, review, timeline
 from .io import sidecars
-from .repair import CONTEXT, METHOD_NAMES, STEREO_HALF_WIDTH, UNREPAIRED, repair
 
-# A CUDA allocation failure is a RuntimeError, not a MemoryError, and reads the same to a user.
-OUT_OF_MEMORY = (MemoryError, torch.cuda.OutOfMemoryError)
+if TYPE_CHECKING:
+    from . import detect
 
+DEFAULT_WEIGHTS_PATH = Path(__file__).resolve().parent / "weights" / "detector.pt"
 CORE_SECONDS = 61.0
 OVERLAP_SECONDS = 1.0
 DEFAULT_MAX_WIDTH_MS = 20.0
+
+
+def _is_out_of_memory(exc: BaseException) -> bool:
+    """Detect MemoryError and torch.cuda.OutOfMemoryError without importing torch."""
+    if isinstance(exc, MemoryError):
+        return True
+    torch_mod = sys.modules.get("torch")
+    return torch_mod is not None and isinstance(exc, torch_mod.cuda.OutOfMemoryError)
+
+
+def _run_settings(
+    sensitivity: float,
+    max_width_ms: float,
+    stereo_link: bool,
+    weights: str | Path | None,
+    preserve_metadata: bool = True,
+) -> dict[str, object]:
+    resolved_weights: str | None = None
+    if weights is not None:
+        candidate = Path(weights).resolve()
+        if candidate != DEFAULT_WEIGHTS_PATH.resolve():
+            resolved_weights = str(candidate)
+    return {
+        "sensitivity": float(sensitivity),
+        "max_width_ms": float(max_width_ms),
+        "stereo_link": bool(stereo_link),
+        "weights": resolved_weights,
+        "preserve_metadata": bool(preserve_metadata),
+    }
+
+
+def _settings_match(saved: object, expected: dict[str, object], *, report_only: bool) -> bool:
+    if not isinstance(saved, dict):
+        return False
+    keys = ("sensitivity", "max_width_ms", "stereo_link", "weights")
+    if not report_only:
+        keys = (*keys, "preserve_metadata")
+    for key in keys:
+        if key not in saved:
+            return False
+        got, want = saved[key], expected[key]
+        if isinstance(want, bool):
+            if type(got) is not bool or got != want:
+                return False
+        elif isinstance(want, float):
+            if not report.is_finite_number(got) or float(got) != want:
+                return False
+        elif got != want:
+            return False
+    return True
 
 
 def _process_block(
@@ -47,6 +96,11 @@ def _process_block(
     *,
     stereo_link: bool = True,
 ) -> tuple[np.ndarray, list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]]:
+    import torch
+
+    from . import detect
+    from .repair import CONTEXT, UNREPAIRED, repair
+
     signal = np.ascontiguousarray(block.data.T) / info.scale
     prob = detector.probabilities(torch.from_numpy(signal), info.samplerate).cpu().numpy()
     offset = block.core_start - block.pre
@@ -89,13 +143,15 @@ def _process_block(
     return y, found
 
 
-def _boundary(edge: int, found: list, limit: int) -> int:
+def _boundary(edge: int, found: list, limit: int, unrepaired: int | None = None) -> int:
     """Push a write boundary out of any repaired click that straddles it."""
+    if unrepaired is None:
+        from .repair import UNREPAIRED as unrepaired
     moved = True
     while moved:
         moved = False
         for starts, ends, _, methods in found:
-            hit = (methods != UNREPAIRED) & (starts < edge) & (ends > edge)
+            hit = (methods != unrepaired) & (starts < edge) & (ends > edge)
             if hit.any():
                 edge = int(ends[hit].max())
                 moved = True
@@ -110,6 +166,8 @@ def clean_file(
     sensitivity: float = 0.5,
     max_width_ms: float = DEFAULT_MAX_WIDTH_MS,
     stereo_link: bool = True,
+    weights: str | Path | None = None,
+    preserve_metadata: bool = True,
     progress: Callable[[int, int], None] | None = None,
     report_only: bool = False,
 ) -> dict:
@@ -118,6 +176,9 @@ def clean_file(
     ``report_only`` still runs the full repair, because the report's residual levels are
     measured on what the repair actually removed; it just writes no audio.
     """
+    from . import detect
+    from .repair import CONTEXT, METHOD_NAMES, STEREO_HALF_WIDTH, UNREPAIRED
+
     dst = Path(dst)
     info = io.probe(src)
     removed_path, report_path = sidecars(dst)
@@ -130,6 +191,9 @@ def clean_file(
     core = max(1, int(CORE_SECONDS * info.samplerate))
     overlap = max(
         CONTEXT + STEREO_HALF_WIDTH + max_width + 1, int(OVERLAP_SECONDS * info.samplerate)
+    )
+    settings = _run_settings(
+        sensitivity, max_width_ms, stereo_link, weights, preserve_metadata=preserve_metadata
     )
 
     clicks: list[report.Click] = []
@@ -145,7 +209,7 @@ def clean_file(
                 )
                 block_end = block.core_start - block.pre + block.data.shape[0]
                 edge = block.core_start + block.core_len
-                stop = _boundary(edge, found, min(info.frames, block_end))
+                stop = _boundary(edge, found, min(info.frames, block_end), unrepaired=UNREPAIRED)
                 lo_i = emitted - block.core_start + block.pre
                 hi_i = stop - block.core_start + block.pre
                 original = block.data[lo_i:hi_i]
@@ -184,12 +248,16 @@ def clean_file(
                 f"{src}: wrote {emitted} of {info.frames} frames; the block seams did not line up"
             )
 
+        if not report_only and preserve_metadata:
+            metadata.copy_metadata(src, dst)
+
         built = report.build(
             input_path=str(src),
             sample_rate=info.samplerate,
             channels=info.channels,
             frames=info.frames,
             clicks=clicks,
+            settings=settings,
         )
         report.write(built, report_path)
     return built
@@ -238,6 +306,8 @@ def _progress(started: float) -> Callable[[int, int], None] | None:
 
 
 def _detector(device: str, weights: str | None) -> detect.Detector:
+    from . import detect
+
     resolved = detect.resolve_device(device)
     if device == "cuda" and resolved.type != "cuda":
         click.echo("cuda was requested but is not available here, using cpu", err=True)
@@ -303,6 +373,13 @@ def main() -> None:
     help="For stereo files, reconstruct one-wall clicks from the clean companion channel.",
 )
 @click.option(
+    "--metadata/--no-metadata",
+    "preserve_metadata",
+    default=True,
+    show_default=True,
+    help="Copy archival container metadata (FLAC blocks, WAV/RF64/AIFF chunks) to OUTPUT.",
+)
+@click.option(
     "--dry-run",
     is_flag=True,
     help="Write only the report. No audio is written, and the run costs no disk.",
@@ -315,6 +392,7 @@ def clean(
     device: str,
     weights: Path | None,
     stereo_link: bool,
+    preserve_metadata: bool,
     dry_run: bool,
 ) -> None:
     """Declick one file into OUTPUT, OUTPUT.removed.<ext> and OUTPUT.report.json."""
@@ -323,6 +401,8 @@ def clean(
     except io.AudioError as exc:
         _fail(str(exc))
     click.echo(_describe(source, info), err=True)
+    from . import detect
+
     try:
         detector = _detector(device, str(weights) if weights else None)
         started = time.perf_counter()
@@ -333,15 +413,19 @@ def clean(
             sensitivity=sensitivity,
             max_width_ms=max_width_ms,
             stereo_link=stereo_link,
+            weights=weights,
+            preserve_metadata=preserve_metadata,
             progress=_progress(started),
             report_only=dry_run,
         )
     except (io.AudioError, detect.DetectorError) as exc:
         _fail(str(exc))
-    except OUT_OF_MEMORY:
-        _fail("ran out of memory; try --device cpu, or split the file into shorter sides")
     except OSError as exc:
         _fail(f"{output}: could not be written ({exc})")
+    except Exception as exc:
+        if _is_out_of_memory(exc):
+            _fail("ran out of memory; try --device cpu, or split the file into shorter sides")
+        raise
     if sys.stderr.isatty():
         click.echo("\r" + " " * 24 + "\r", nl=False, err=True)
     verb = "surveyed" if dry_run else "repaired"
@@ -352,12 +436,22 @@ def clean(
         click.echo(f"hear what came out:  grooveclean audit {output}", err=True)
 
 
-def _batch_complete(source: Path, target: Path, *, report_only: bool) -> bool:
-    """Resume only readable output sets whose report and audio match the source metadata."""
+def _batch_complete(
+    source: Path,
+    target: Path,
+    *,
+    report_only: bool,
+    settings: dict[str, object] | None = None,
+) -> bool:
+    """Resume only readable output sets whose report, settings, and audio match the source."""
     removed_path, report_path = sidecars(target)
     try:
         built = json.loads(report_path.read_text(encoding="utf-8"))
         if not isinstance(built, dict):
+            return False
+        if settings is not None and not _settings_match(
+            built.get("settings"), settings, report_only=report_only
+        ):
             return False
         info = io.probe(source)
         if (
@@ -420,6 +514,19 @@ def _batch_complete(source: Path, target: Path, *, report_only: bool) -> bool:
     help="For stereo files, reconstruct one-wall clicks from the clean companion channel.",
 )
 @click.option(
+    "--metadata/--no-metadata",
+    "preserve_metadata",
+    default=True,
+    show_default=True,
+    help="Copy archival container metadata (FLAC blocks, WAV/RF64/AIFF chunks) to cleaned files.",
+)
+@click.option(
+    "-r",
+    "--recursive",
+    is_flag=True,
+    help="Scan subdirectories and preserve relative folder structure in the output directory.",
+)
+@click.option(
     "--dry-run",
     is_flag=True,
     help="Write only the report. No audio is written, and the run costs no disk.",
@@ -427,7 +534,7 @@ def _batch_complete(source: Path, target: Path, *, report_only: bool) -> bool:
 @click.option(
     "--skip-existing",
     is_flag=True,
-    help="Skip complete output sets (or reports with --dry-run). Resumes an interrupted run.",
+    help="Skip complete output sets (or reports with --dry-run) matching the current settings.",
 )
 @click.option(
     "--format",
@@ -445,22 +552,32 @@ def batch(
     device: str,
     weights: Path | None,
     stereo_link: bool,
+    preserve_metadata: bool,
+    recursive: bool,
     dry_run: bool,
     skip_existing: bool,
     extension: str,
 ) -> None:
     """Declick every audio file in DIRECTORY. Files that fail do not stop the run."""
     try:
-        sources = io.audio_files(directory)
+        sources = io.audio_files(directory, recursive=recursive)
     except io.AudioError as exc:
         _fail(str(exc))
+    destination = Path(output_dir) if output_dir else directory / "cleaned"
+    if recursive and output_dir is None:
+        dest_resolved = destination.resolve()
+        sources = [s for s in sources if not s.resolve().is_relative_to(dest_resolved)]
     if not sources:
         _fail(f"{directory}: no audio files to clean (WAV, FLAC, AIFF, W64, CAF or RF64)")
 
-    destination = Path(output_dir) if output_dir else directory / "cleaned"
     if destination.resolve() in {s.parent.resolve() for s in sources}:
         _fail(f"{destination}: would overwrite the input files, choose another -o")
-    targets = [destination / f"{source.stem}.{extension.lower()}" for source in sources]
+    targets = [
+        destination / source.relative_to(directory).with_suffix(f".{extension.lower()}")
+        if recursive
+        else destination / f"{source.stem}.{extension.lower()}"
+        for source in sources
+    ]
     try:
         # Plan the entire set before writing: different source extensions can share a stem,
         # and one file's cleaned output can be another file's difference output.
@@ -474,21 +591,36 @@ def batch(
     except OSError as exc:
         _fail(f"{destination}: could not create the output directory ({exc})")
 
+    settings = _run_settings(
+        sensitivity, max_width_ms, stereo_link, weights, preserve_metadata=preserve_metadata
+    )
     detector = None
+    detector_error_cls: type[Exception] | None = None
     failed = skipped = processed = 0
     for index, (source, target) in enumerate(zip(sources, targets, strict=True), start=1):
-        prefix = f"[{index}/{len(sources)}] {source.name}"
-        if skip_existing and _batch_complete(source, target, report_only=dry_run):
+        label = source.relative_to(directory).as_posix() if recursive else source.name
+        prefix = f"[{index}/{len(sources)}] {label}"
+        if skip_existing and _batch_complete(
+            source, target, report_only=dry_run, settings=settings
+        ):
             skipped += 1
             click.echo(f"{prefix}: already done", err=True)
             continue
         if detector is None:
             try:
                 detector = _detector(device, str(weights) if weights else None)
-            except detect.DetectorError as exc:
-                _fail(str(exc))
-            except OUT_OF_MEMORY:
-                _fail("ran out of memory loading the detector; try --device cpu or free memory")
+                from .detect import DetectorError
+
+                detector_error_cls = DetectorError
+            except Exception as exc:
+                if _is_out_of_memory(exc):
+                    _fail("ran out of memory loading the detector; try --device cpu or free memory")
+                if sys.modules.get("grooveclean.detect") is not None:
+                    from .detect import DetectorError
+
+                    if isinstance(exc, DetectorError):
+                        _fail(str(exc))
+                raise
         try:
             started = time.perf_counter()
             built = clean_file(
@@ -498,9 +630,16 @@ def batch(
                 sensitivity=sensitivity,
                 max_width_ms=max_width_ms,
                 stereo_link=stereo_link,
+                weights=weights,
+                preserve_metadata=preserve_metadata,
                 report_only=dry_run,
             )
-        except (io.AudioError, detect.DetectorError, OSError, *OUT_OF_MEMORY) as exc:
+        except Exception as exc:
+            is_expected = isinstance(exc, (io.AudioError, OSError)) or _is_out_of_memory(exc)
+            if not is_expected and detector_error_cls is not None:
+                is_expected = isinstance(exc, detector_error_cls)
+            if not is_expected:
+                raise
             failed += 1
             click.echo(_wrap(f"{prefix}: skipped, {exc}", "  "), err=True)
             continue
@@ -670,10 +809,18 @@ def audit(
 @main.command(short_help="Put chosen repairs back.")
 @click.argument("cleaned", type=click.Path(path_type=Path))
 @click.option("-o", "--output", required=True, type=click.Path(path_type=Path), help="Output file.")
+@click.option(
+    "--metadata/--no-metadata",
+    "preserve_metadata",
+    default=True,
+    show_default=True,
+    help="Copy archival container metadata from CLEANED to OUTPUT.",
+)
 @selection_options
 def revert(
     cleaned: Path,
     output: Path,
+    preserve_metadata: bool,
     clicks: str | None,
     between: str | None,
     wider_than: float | None,
@@ -695,7 +842,7 @@ def revert(
         )
     pair, chosen = _selected(cleaned, **asked)
     try:
-        built = review.revert(pair, chosen, Path(output))
+        built = review.revert(pair, chosen, Path(output), preserve_metadata=preserve_metadata)
     except (io.AudioError, review.ReviewError) as exc:
         _fail(str(exc))
     except OSError as exc:

@@ -16,13 +16,12 @@ from pathlib import Path
 
 import numpy as np
 
-from . import io, report
-from .repair import METHOD_NAMES, UNREPAIRED
+from . import io, metadata, report
 
 GAP_MS = 400.0  # between excerpts, so a run of them does not sound like one performance
 CHUNK_FRAMES = 1 << 20
 
-NEVER_REPAIRED = METHOD_NAMES[UNREPAIRED]
+NEVER_REPAIRED = "unrepaired"
 
 # Descending unless the name says otherwise: the first row is the one worth hearing first.
 SORT_KEYS = {
@@ -210,10 +209,37 @@ def audit(
     return [(n + 1, i) for n, (_, _, members) in enumerate(cut) for i in members]
 
 
-def revert(pair: Pair, chosen: list[int], output: Path) -> dict:
+def _check_no_overlaps(clicks: list[dict], chosen: list[int]) -> None:
+    """Reject overlapping repaired spans on the same channel before writing any output."""
+    chosen_set = set(chosen)
+    by_channel: dict[int, list[tuple[int, int, int]]] = {}
+    for index, entry in enumerate(clicks):
+        if entry["repair"] == NEVER_REPAIRED:
+            continue
+        by_channel.setdefault(entry["channel"], []).append(
+            (entry["start_sample"], entry["end_sample"], index)
+        )
+    for channel, spans in by_channel.items():
+        spans.sort()
+        prev_start, prev_end, prev_index = spans[0]
+        for start, end, index in spans[1:]:
+            if start < prev_end and (index in chosen_set or prev_index in chosen_set):
+                raise ReviewError(
+                    f"clicks {prev_index + 1} and {index + 1} overlap on channel {channel} "
+                    f"({prev_start}-{prev_end} and {start}-{end}); fix the report before reverting"
+                )
+            if end > prev_end:
+                prev_start, prev_end, prev_index = start, end, index
+
+
+def revert(
+    pair: Pair, chosen: list[int], output: Path, *, preserve_metadata: bool = True
+) -> dict:
     """Add the chosen repairs back and write a fresh cleaned/difference/report set."""
     info = pair.cleaned
-    picked = [pair.clicks[i] for i in chosen]
+    unique_chosen = sorted(dict.fromkeys(chosen))
+    _check_no_overlaps(pair.clicks, unique_chosen)
+    picked = [pair.clicks[i] for i in unique_chosen]
     starts = np.array([c["start_sample"] for c in picked], dtype=np.int64)
     ends = np.array([c["end_sample"] for c in picked], dtype=np.int64)
     channels = np.array([c["channel"] for c in picked], dtype=np.int64)
@@ -242,7 +268,10 @@ def revert(pair: Pair, chosen: list[int], output: Path) -> dict:
                 out_fh.write(keep)
                 rest_fh.write(difference)
 
-        dropped = set(chosen)
+        if preserve_metadata:
+            metadata.copy_metadata(info.path, output)
+
+        dropped = set(unique_chosen)
         kept = [c for i, c in enumerate(pair.clicks) if i not in dropped]
         built = dict(pair.report, clicks=kept, totals=report.totals(kept, info.frames))
         report.write(built, report_path)

@@ -267,10 +267,10 @@ def test_simultaneous_and_margin_overlapping_dual_wall_clicks_fall_back_cleanly(
         repair.LSAR,
         repair.STEREO_LSAR,
     ]
-    # Dual-wall fallback spans match single-channel LSAR exactly (no bleed from the -12 spike).
+    # Dual-wall fallback spans match single-channel LSAR (within 1-ULP CUDA float64 batch order).
     for idx in (1, 2):
         s, e = int(l_starts[idx]), int(l_ends[idx])
-        assert np.array_equal(y_stereo[s:e], y_mono[s:e])
+        np.testing.assert_allclose(y_stereo[s:e], y_mono[s:e], rtol=1e-12, atol=1e-12)
     # One-wall spans recover true mid accurately even when right had a nearby click at 7540.
     for idx in (0, 3):
         s, e = int(l_starts[idx]), int(l_ends[idx])

@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="#quick-start"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-1-dark.svg" /><source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-1-light.svg" /><img alt="Quick Start" src=".github/assets/btn-1-dark.svg" height="34" /></picture></a>&nbsp;&nbsp;
-  <a href="https://github.com/Booyaka101/grooveclean/releases/tag/v1.5.0"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-2-dark.svg" /><source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-2-light.svg" /><img alt="Release v1.5.0" src=".github/assets/btn-2-dark.svg" height="34" /></picture></a>&nbsp;&nbsp;
+  <a href="https://github.com/Booyaka101/grooveclean/releases/tag/v1.6.0"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-2-dark.svg" /><source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-2-light.svg" /><img alt="Release v1.6.0" src=".github/assets/btn-2-dark.svg" height="34" /></picture></a>&nbsp;&nbsp;
   <a href="#hear-it"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/assets/btn-3-dark.svg" /><source media="(prefers-color-scheme: light)" srcset=".github/assets/btn-3-light.svg" /><img alt="Hear the Demo" src=".github/assets/btn-3-dark.svg" height="34" /></picture></a>
 </p>
 
@@ -76,7 +76,7 @@ Clean one side:
 grooveclean clean sideA.wav -o sideA.clean.wav
 ```
 
-That writes `sideA.clean.wav`, `sideA.clean.removed.wav` and `sideA.clean.report.json`, and prints a summary to stderr so you can pipe the audio around without it getting in the way. The output format follows the extension you ask for (`-o sideA.flac` writes FLAC with the difference file and report beside it). Sample rate, channel count and bit depth always match the input, whatever the container.
+That writes `sideA.clean.wav`, `sideA.clean.removed.wav` and `sideA.clean.report.json`, and prints a summary to stderr so you can pipe the audio around without it getting in the way. The output format follows the extension you ask for (`-o sideA.flac` writes FLAC with the difference file and report beside it). Sample rate, channel count and bit depth always match the input, whatever the container. Matching container metadata (FLAC Vorbis comments, artwork, cuesheets, and application blocks; WAV/RF64 INFO/BWF/cue/smpl/ID3 chunks; AIFF text/marker/ID3 chunks) is copied to the cleaned output by default; pass `--no-metadata` to opt out.
 
 Clean a folder:
 
@@ -84,7 +84,7 @@ Clean a folder:
 grooveclean batch ./transfers -o ./cleaned
 ```
 
-One file failing does not stop the run. The exit code is non-zero if any file was skipped. `--skip-existing` leaves complete sets of cleaned audio, difference audio and report alone, which is how you carry on after stopping a long batch. With `--dry-run`, only the report is needed to skip a file. A survey alone never skips a later real cleaning run. Resume validates report fields and checks audio headers against the source's sample rate, channel count, frame count and bit depth; missing, unreadable or mismatched sets are rebuilt. It does not hash audio or compare cleaning settings: omit `--skip-existing` to reprocess changed audio or use new settings. A fully completed batch does not load the detector. The summary separates files processed in this run, files already done and failures. `--format flac` writes FLAC instead of WAV, which is worth doing before you point it at a shelf of 96 kHz sides.
+One file failing does not stop the run. The exit code is non-zero if any file was skipped. Pass `-r` / `--recursive` to walk album subdirectories and preserve the folder layout under the output directory. `--skip-existing` leaves complete sets of cleaned audio, difference audio and report alone when the recorded run settings match the current flags, which is how you carry on after stopping a long batch. With `--dry-run`, only the report and inference settings are checked. A survey alone never skips a later real cleaning run. Resume validates report fields, settings and audio headers against the source's sample rate, channel count, frame count and bit depth; missing, unreadable, outdated or mismatched sets are rebuilt. It does not hash input audio: omit `--skip-existing` to reprocess replaced source files. A fully completed batch does not load the detector or PyTorch. The summary separates files processed in this run, files already done and failures. `--format flac` writes FLAC instead of WAV, which is worth doing before you point it at a shelf of 96 kHz sides.
 
 Batch checks all output names before writing anything. If two inputs share a stem, such as `side.wav` and `side.flac`, rename one first. The same applies to names such as `side.wav` and `side.removed.wav`, where one cleaned file would overwrite another's difference file.
 
@@ -227,9 +227,11 @@ Airwindows DeCrackle, GTK Wave Cleaner, Wave Corrector PE and Needledropper's De
 | `--max-width-ms` | `20` | Longest span to interpolate. Anything wider is reported as `unrepaired` and left alone. |
 | `--device` | `auto` | `cuda`, `cpu`, or `auto`. Asking for `cuda` without a GPU warns and uses the CPU. |
 | `--stereo-link` / `--no-stereo-link` | on | For stereo files, reconstruct one-wall clicks from the clean companion channel. |
+| `--metadata` / `--no-metadata` | on | Copy matching container metadata (FLAC blocks, WAV/RF64/AIFF chunks) to cleaned files. |
+| `-r`, `--recursive` | off | `batch` only. Scan subdirectories and preserve relative folder layout. |
 | `--dry-run` | off | Write only the report. Survey a stack of transfers without spending the disk. |
 | `--weights` | bundled | Point at your own trained detector. |
-| `--skip-existing` | off | `batch` only. Leave complete output sets alone; with `--dry-run`, a report is enough. |
+| `--skip-existing` | off | `batch` only. Leave complete output sets matching current settings alone; with `--dry-run`, a report is enough. |
 | `--format` | `wav` | `batch` only. Container for the cleaned files: `wav`, `flac`, `aiff`, `w64`, `caf` or `rf64`. |
 
 </details>
@@ -246,6 +248,7 @@ Airwindows DeCrackle, GTK Wave Cleaner, Wave Corrector PE and Needledropper's De
 | `--top` | `audit` | How many to include. Default 20. `0` takes every one that matched. |
 | `--sort` | `audit` | Which to take first: `removed`, `width`, `doubt` or `time`. |
 | `--context-ms` | `audit` | Music kept either side of each repair. Default 250. |
+| `--metadata` / `--no-metadata` | `revert` | Copy matching container metadata from the cleaned input to the reverted output. |
 
 </details>
 
@@ -288,7 +291,14 @@ Existing reports round duration to milliseconds and do not store an exact frame 
       "repair": "lsar"
     }
   ],
-  "totals": { "count": 41882, "samples_repaired": 447120, "pct_of_duration": 0.31 }
+  "totals": { "count": 41882, "samples_repaired": 447120, "pct_of_duration": 0.31 },
+  "settings": {
+    "sensitivity": 0.5,
+    "max_width_ms": 20.0,
+    "stereo_link": true,
+    "weights": null,
+    "preserve_metadata": true
+  }
 }
 ```
 
